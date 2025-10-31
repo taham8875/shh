@@ -11,7 +11,13 @@ func Get(name string) (Builtin, bool) {
 	return b, ok
 }
 
+func Has(name string) bool {
+	_, ok := registry[name]
+	return ok
+}
+
 func Init() {
 	Register(&Echo{})
 	Register(&Exit{})
+	Register(&Type{})
 }
