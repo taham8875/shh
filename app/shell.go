@@ -22,6 +22,39 @@ func NewShell() *Shell {
 	}
 }
 
+func tokenize(input string) []string {
+	var tokens []string
+	var currentToken strings.Builder
+	inQuote := false
+
+	for _, char := range input {
+		if char == '\'' {
+			if inQuote {
+				// this is closing quote
+				inQuote = false
+			} else {
+				// this is opening quote
+				inQuote = true
+			}
+		} else {
+			if char == ' ' && !inQuote {
+				if currentToken.Len() > 0 {
+					tokens = append(tokens, currentToken.String())
+					currentToken.Reset()
+				}
+			} else {
+				currentToken.WriteRune(char)
+			}
+		}
+	}
+
+	if currentToken.Len() > 0 {
+		tokens = append(tokens, currentToken.String())
+	}
+
+	return tokens
+}
+
 func (s *Shell) FindExecutable(name string) (string, error) {
 	pathEnv := os.Getenv("PATH")
 	pathDirs := strings.Split(pathEnv, string(os.PathListSeparator))
@@ -67,7 +100,7 @@ func (s *Shell) Run() {
 			continue
 		}
 
-		parts := strings.Fields(input)
+		parts := tokenize(input)
 		cmd := parts[0]
 		args := parts[1:]
 
