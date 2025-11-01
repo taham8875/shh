@@ -21,4 +21,5 @@ func Init() {
 	Register(&Exit{})
 	Register(&Type{})
 	Register(&Pwd{})
+	Register(&Cd{})
 }
