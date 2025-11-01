@@ -23,6 +23,14 @@ func (e *Cd) Execute(args []string) error {
 
 	dir := args[0]
 
+	if dir == "~" {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("cd: unable to determine home directory: %v", err)
+		}
+		dir = homeDir
+	}
+
 	// Check if the directory exists
 	fileInfo, err := os.Stat(dir)
 	if err != nil {
