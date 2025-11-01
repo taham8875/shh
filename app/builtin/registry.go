@@ -20,4 +20,5 @@ func Init() {
 	Register(&Echo{})
 	Register(&Exit{})
 	Register(&Type{})
+	Register(&Pwd{})
 }
