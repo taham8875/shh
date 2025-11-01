@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"shh/app/builtin"
@@ -18,6 +20,37 @@ func NewShell() *Shell {
 	return &Shell{
 		reader: bufio.NewReader(os.Stdin),
 	}
+}
+
+func (s *Shell) FindExecutable(name string) (string, error) {
+	pathEnv := os.Getenv("PATH")
+	pathDirs := strings.Split(pathEnv, string(os.PathListSeparator))
+
+	for _, dir := range pathDirs {
+		if dir == "" {
+			continue
+		}
+
+		fullPath := filepath.Join(dir, name)
+
+		fileInfo, err := os.Stat(fullPath)
+		if err != nil {
+			continue
+		}
+
+		// skip if it's a directory
+		if fileInfo.IsDir() {
+			continue
+		}
+
+		// check execute permissions
+
+		if fileInfo.Mode().Perm()&0111 != 0 {
+			return fullPath, nil
+		}
+	}
+
+	return "", fmt.Errorf("%s: command not found", name)
 }
 
 func (s *Shell) Run() {
@@ -45,6 +78,21 @@ func (s *Shell) Run() {
 			continue
 		}
 
-		fmt.Println(cmd + ": command not found")
+		// search for executable in PATH
+		execPath, err := s.FindExecutable(cmd)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
+
+		execCmd := exec.Command(execPath, args...)
+		// we exec the full path, but the test runners expect just the command name in Args[0]
+		execCmd.Args = append([]string{cmd}, args...)
+		execCmd.Stdin = os.Stdin
+		execCmd.Stdout = os.Stdout
+		execCmd.Stderr = os.Stderr
+
+		// ignore the error as it is the program errors not our shell error
+		_ = execCmd.Run()
 	}
 }
