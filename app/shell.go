@@ -25,19 +25,35 @@ func NewShell() *Shell {
 func tokenize(input string) []string {
 	var tokens []string
 	var currentToken strings.Builder
-	inQuote := false
+	inSingleQuote := false
+	inDoubleQuote := false
 
 	for _, char := range input {
 		if char == '\'' {
-			if inQuote {
+			if inDoubleQuote {
+				// single quote is literal inside double quotes
+				currentToken.WriteRune(char)
+			} else if inSingleQuote {
 				// this is closing quote
-				inQuote = false
+				inSingleQuote = false
 			} else {
 				// this is opening quote
-				inQuote = true
+				inSingleQuote = true
+			}
+		} else if char == '"' {
+			if inSingleQuote {
+				// double quote is literal inside single quotes
+				currentToken.WriteRune(char)
+			} else if inDoubleQuote {
+				// this is closing quote
+				inDoubleQuote = false
+			} else {
+				// this is opening quote
+				inDoubleQuote = true
 			}
 		} else {
-			if char == ' ' && !inQuote {
+			inAnyQuote := inSingleQuote || inDoubleQuote
+			if char == ' ' && !inAnyQuote {
 				if currentToken.Len() > 0 {
 					tokens = append(tokens, currentToken.String())
 					currentToken.Reset()
