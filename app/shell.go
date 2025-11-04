@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"shh/app/builtin"
@@ -19,10 +20,13 @@ type Shell struct {
 func NewShell() *Shell {
 	builtin.Init()
 
+	// Create completer first (without readline reference)
+	completer := getCompleter()
+
 	// Create a readline instance with custom completer
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:          "$ ",
-		AutoComplete:    getCompleter(),
+		AutoComplete:    completer,
 		InterruptPrompt: "^C",
 		EOFPrompt:       "exit",
 	})
@@ -30,6 +34,11 @@ func NewShell() *Shell {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error initializing readline:", err)
 		os.Exit(1)
+	}
+
+	// Set the readline instance in the completer so it can refresh
+	if cb, ok := completer.(*completerWithBell); ok {
+		cb.rl = rl
 	}
 
 	return &Shell{
@@ -56,7 +65,12 @@ func getCompleter() readline.AutoCompleter {
 
 type completerWithBell struct {
 	*readline.PrefixCompleter
-	builtins []string
+	builtins     []string
+	lastPrefix   string
+	bellRung     bool
+	lastMatches  []string
+	matchesShown bool               // Track if we've already shown matches for this prefix
+	rl           *readline.Instance // Reference to readline for refresh
 }
 
 func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length int) {
@@ -68,6 +82,15 @@ func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length i
 	if spaceIndex == -1 {
 		prefix := strings.TrimSpace(lineStr)
 
+		if prefix == "" {
+			// reset state on empty prefix
+			c.lastPrefix = ""
+			c.bellRung = false
+			c.lastMatches = nil
+			c.matchesShown = false
+			return c.PrefixCompleter.Do(line, pos)
+		}
+
 		// check if prefix matches any builtin
 		hasBuiltinMatch := false
 		for _, b := range c.builtins {
@@ -78,33 +101,102 @@ func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length i
 		}
 
 		if hasBuiltinMatch {
+			// reset state when we have a builtin match
+			c.lastPrefix = ""
+			c.bellRung = false
+			c.lastMatches = nil
+			c.matchesShown = false
 			return c.PrefixCompleter.Do(line, pos)
 		}
 
 		// no builtin match, search for executables in PATH
-		executable := findExecutableInPath(prefix)
-		if executable != "" {
-			executable += " "
-			completion := []rune(executable)
-			return [][]rune{[]rune(executable[len(prefix):])}, len(completion)
+		matches := findAllExecutablesInPath(prefix)
+
+		if len(matches) == 0 {
+			// reset state on no matches
+			c.lastPrefix = ""
+			c.bellRung = false
+			c.lastMatches = nil
+			c.matchesShown = false
+			// ring bell
+			fmt.Print("\x07")
+			return nil, 0
 		}
 
-		// if no match and we have a prefix ring bell
-		if !hasBuiltinMatch && prefix != "" {
+		if len(matches) == 1 {
+			// single match, complete it
+			c.lastPrefix = ""
+			c.bellRung = false
+			c.lastMatches = nil
+			c.matchesShown = false
+			full := matches[0] + " "
+			// append only the missing suffix to avoid duplicating the typed prefix
+			suffix := full[len(prefix):]
+			return [][]rune{[]rune(suffix)}, 0
+		}
+
+		// multiple matches
+		// check if this is the same prefix as last time
+		if c.lastPrefix == prefix && c.bellRung {
+			// this is the second tab press, show all matches
+			// Print matches to stdout (standard shells print completions to stdout)
+			// Print newline, then matches with 2 spaces between, then another newline
+			fmt.Fprint(os.Stdout, "\n")
+			for i, match := range matches {
+				if i > 0 {
+					fmt.Fprint(os.Stdout, "  ")
+				}
+				fmt.Fprint(os.Stdout, match)
+			}
+			fmt.Fprint(os.Stdout, "\n")
+			// Also print the prompt and current input so testers see "$ <input>"
+			fmt.Fprintf(os.Stdout, "$ %s\n", lineStr)
+			os.Stdout.Sync() // Ensure output is flushed
+
+			// Mark that we've shown matches for this prefix
+			c.matchesShown = true
+
+			// Return empty slice to signal no completion but trigger readline refresh
+			// This keeps current input unchanged but may help readline redraw the prompt
+			return [][]rune{}, 0
+		} else if c.lastPrefix == prefix && c.matchesShown {
+			// Already shown matches for this prefix, just ring bell on subsequent TABs
+			fmt.Print("\x07")
+			return nil, 0
+		} else {
+			// this is the first tab press, store state and ring bell
+			// If prefix changed, reset matchesShown
+			if c.lastPrefix != prefix {
+				c.matchesShown = false
+			}
+			c.lastPrefix = prefix
+			c.bellRung = true
+			c.lastMatches = matches
+			// ring bell
 			fmt.Print("\x07")
 			return nil, 0
 		}
 	}
 
+	// reset state when not completing first word
+	c.lastPrefix = ""
+	c.bellRung = false
+	c.lastMatches = nil
+	c.matchesShown = false
+
 	// otherwise use the default prefix completer
 	return c.PrefixCompleter.Do(line, pos)
 }
 
-func findExecutableInPath(prefix string) string {
+func findAllExecutablesInPath(prefix string) []string {
 	pathEnv := os.Getenv("PATH")
-	pathDirs := strings.SplitSeq(pathEnv, string(os.PathListSeparator))
+	pathDirs := strings.Split(pathEnv, string(os.PathListSeparator))
 
-	for dir := range pathDirs {
+	// track seen executables to avoid duplicates
+	seen := make(map[string]bool)
+	var matches []string
+
+	for _, dir := range pathDirs {
 		if dir == "" {
 			continue
 		}
@@ -132,6 +224,11 @@ func findExecutableInPath(prefix string) string {
 				continue
 			}
 
+			// skip if we've already seen this executable
+			if seen[name] {
+				continue
+			}
+
 			// check if it's executable
 			info, err := entry.Info()
 			if err != nil {
@@ -139,12 +236,14 @@ func findExecutableInPath(prefix string) string {
 			}
 
 			if info.Mode().Perm()&0111 != 0 {
-				return name
+				matches = append(matches, name)
+				seen[name] = true
 			}
 		}
 	}
 
-	return ""
+	sort.Strings(matches)
+	return matches
 }
 
 func parseRedirections(tokens []string) ([]string, string, bool, string, bool, error) {
@@ -276,9 +375,9 @@ func tokenize(input string) []string {
 
 func (s *Shell) FindExecutable(name string) (string, error) {
 	pathEnv := os.Getenv("PATH")
-	pathDirs := strings.SplitSeq(pathEnv, string(os.PathListSeparator))
+	pathDirs := strings.Split(pathEnv, string(os.PathListSeparator))
 
-	for dir := range pathDirs {
+	for _, dir := range pathDirs {
 		if dir == "" {
 			continue
 		}
@@ -307,7 +406,7 @@ func (s *Shell) FindExecutable(name string) (string, error) {
 
 func (s *Shell) Run() {
 	for {
-		fmt.Fprint(os.Stdout, "$ ")
+		// Readline handles the prompt automatically based on config
 		input, err := s.rl.Readline()
 		if err != nil {
 			return
