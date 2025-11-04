@@ -22,27 +22,35 @@ func NewShell() *Shell {
 	}
 }
 
-func parseRedirections(tokens []string) ([]string, string, error) {
+func parseRedirections(tokens []string) ([]string, string, string, error) {
 	// tokens: cmd, args..., redirectionOperator, filename
 	// look for 1> or > for stdout redirection
 
 	var newTokens []string
-	var outputFile string
+	var stdoutFile string
+	var stderrFile string
 
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		if token == ">" || token == "1>" {
 			if i+1 >= len(tokens) {
-				return nil, "", fmt.Errorf("syntax error near unexpected token `%s`", token)
+				return nil, "", "", fmt.Errorf("syntax error near unexpected token `%s`", token)
 			}
-			outputFile = tokens[i+1]
+			stdoutFile = tokens[i+1]
+			i++ // skip filename
+		} else if token == "2>" {
+			if i+1 >= len(tokens) {
+				return nil, "", "", fmt.Errorf("syntax error near unexpected token `%s`", token)
+			}
+
+			stderrFile = tokens[i+1]
 			i++ // skip filename
 		} else {
 			newTokens = append(newTokens, token)
 		}
 	}
 
-	return newTokens, outputFile, nil
+	return newTokens, stdoutFile, stderrFile, nil
 }
 
 func tokenize(input string) []string {
@@ -174,7 +182,7 @@ func (s *Shell) Run() {
 		}
 
 		// parse redirections
-		parts, outputFile, err := parseRedirections(parts)
+		parts, stdoutFile, stderrFile, err := parseRedirections(parts)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			continue
@@ -189,18 +197,33 @@ func (s *Shell) Run() {
 
 		// handle output redirection
 		var originalStdout *os.File
-		var outputFileHandle *os.File
-		if outputFile != "" {
+		var stdoutFileHandle *os.File
+		if stdoutFile != "" {
 			// save the stdout for restoration later
 			originalStdout = os.Stdout
 
-			outputFileHandle, err = os.OpenFile(outputFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+			stdoutFileHandle, err = os.OpenFile(stdoutFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "Error opening output file:", err)
 				continue
 			}
 
-			os.Stdout = outputFileHandle
+			os.Stdout = stdoutFileHandle
+		}
+
+		var originalStderr *os.File
+		var stderrFileHandle *os.File
+		if stderrFile != "" {
+			// save the stderr for restoration later
+			originalStderr = os.Stderr
+
+			stderrFileHandle, err = os.OpenFile(stderrFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Error opening stderr file:", err)
+				continue
+			}
+
+			os.Stderr = stderrFileHandle
 		}
 
 		if b, ok := builtin.Get(cmd); ok {
@@ -209,9 +232,14 @@ func (s *Shell) Run() {
 			}
 
 			// restore stdout if it was redirected
-			if outputFile != "" {
+			if stdoutFile != "" {
 				os.Stdout = originalStdout
-				outputFileHandle.Close()
+				stdoutFileHandle.Close()
+			}
+
+			if stderrFile != "" {
+				os.Stderr = originalStderr
+				stderrFileHandle.Close()
 			}
 
 			continue
@@ -221,9 +249,14 @@ func (s *Shell) Run() {
 		execPath, err := s.FindExecutable(cmd)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			if outputFile != "" {
+			if stdoutFile != "" {
 				os.Stdout = originalStdout
-				outputFileHandle.Close()
+				stdoutFileHandle.Close()
+			}
+
+			if stderrFile != "" {
+				os.Stderr = originalStderr
+				stderrFileHandle.Close()
 			}
 
 			continue
@@ -240,9 +273,14 @@ func (s *Shell) Run() {
 		_ = execCmd.Run()
 
 		// restore stdout if it was redirected
-		if outputFile != "" {
+		if stdoutFile != "" {
 			os.Stdout = originalStdout
-			outputFileHandle.Close()
+			stdoutFileHandle.Close()
+		}
+
+		if stderrFile != "" {
+			os.Stderr = originalStderr
+			stderrFileHandle.Close()
 		}
 	}
 }
