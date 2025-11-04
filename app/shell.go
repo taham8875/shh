@@ -27,9 +27,37 @@ func tokenize(input string) []string {
 	var currentToken strings.Builder
 	inSingleQuote := false
 	inDoubleQuote := false
+	escapeNext := false
 
-	for _, char := range input {
-		if char == '\'' {
+	for i, char := range input {
+		if escapeNext {
+			// previous character was a backslash, so add this character literally
+			currentToken.WriteRune(char)
+			escapeNext = false
+			continue
+		}
+
+		if char == '\\' {
+			if inSingleQuote {
+				// backslash is literal inside single quotes
+				currentToken.WriteRune(char)
+			} else if inDoubleQuote {
+				// in double quotes, only certain characters are escaped
+				if i+1 < len(input) {
+					nextChar := rune(input[i+1])
+					if nextChar == '"' || nextChar == '\\' || nextChar == '$' || nextChar == '`' || nextChar == '\n' {
+						escapeNext = true
+						continue
+					} else {
+						currentToken.WriteRune(char)
+					}
+				}
+			} else {
+				// escape next character
+				escapeNext = true
+				continue
+			}
+		} else if char == '\'' {
 			if inDoubleQuote {
 				// single quote is literal inside double quotes
 				currentToken.WriteRune(char)
