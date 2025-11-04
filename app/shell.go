@@ -22,35 +22,54 @@ func NewShell() *Shell {
 	}
 }
 
-func parseRedirections(tokens []string) ([]string, string, string, error) {
+func parseRedirections(tokens []string) ([]string, string, bool, string, bool, error) {
 	// tokens: cmd, args..., redirectionOperator, filename
-	// look for 1> or > for stdout redirection
+	// look for >, 1>, >>, 1>> for stdout redirection
+	// look for 2>, 2>> for stderr redirection
+	// Returns: (tokens, stdoutFile, stdoutAppend, stderrFile, stderrAppend, error)
 
 	var newTokens []string
 	var stdoutFile string
+	var stdoutAppend bool
 	var stderrFile string
+	var stderrAppend bool
 
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		if token == ">" || token == "1>" {
 			if i+1 >= len(tokens) {
-				return nil, "", "", fmt.Errorf("syntax error near unexpected token `%s`", token)
+				return nil, "", false, "", false, fmt.Errorf("syntax error near unexpected token `%s`", token)
 			}
 			stdoutFile = tokens[i+1]
+			stdoutAppend = false
+			i++ // skip filename
+		} else if token == ">>" || token == "1>>" {
+			if i+1 >= len(tokens) {
+				return nil, "", false, "", false, fmt.Errorf("syntax error near unexpected token `%s`", token)
+			}
+			stdoutFile = tokens[i+1]
+			stdoutAppend = true
 			i++ // skip filename
 		} else if token == "2>" {
 			if i+1 >= len(tokens) {
-				return nil, "", "", fmt.Errorf("syntax error near unexpected token `%s`", token)
+				return nil, "", false, "", false, fmt.Errorf("syntax error near unexpected token `%s`", token)
 			}
-
 			stderrFile = tokens[i+1]
+			stderrAppend = false
+			i++ // skip filename
+		} else if token == "2>>" {
+			if i+1 >= len(tokens) {
+				return nil, "", false, "", false, fmt.Errorf("syntax error near unexpected token `%s`", token)
+			}
+			stderrFile = tokens[i+1]
+			stderrAppend = true
 			i++ // skip filename
 		} else {
 			newTokens = append(newTokens, token)
 		}
 	}
 
-	return newTokens, stdoutFile, stderrFile, nil
+	return newTokens, stdoutFile, stdoutAppend, stderrFile, stderrAppend, nil
 }
 
 func tokenize(input string) []string {
@@ -182,7 +201,7 @@ func (s *Shell) Run() {
 		}
 
 		// parse redirections
-		parts, stdoutFile, stderrFile, err := parseRedirections(parts)
+		parts, stdoutFile, stdoutAppend, stderrFile, stderrAppend, err := parseRedirections(parts)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			continue
@@ -202,7 +221,14 @@ func (s *Shell) Run() {
 			// save the stdout for restoration later
 			originalStdout = os.Stdout
 
-			stdoutFileHandle, err = os.OpenFile(stdoutFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+			flags := os.O_CREATE | os.O_WRONLY
+			if stdoutAppend {
+				flags |= os.O_APPEND
+			} else {
+				flags |= os.O_TRUNC
+			}
+
+			stdoutFileHandle, err = os.OpenFile(stdoutFile, flags, 0644)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "Error opening output file:", err)
 				continue
@@ -217,9 +243,21 @@ func (s *Shell) Run() {
 			// save the stderr for restoration later
 			originalStderr = os.Stderr
 
-			stderrFileHandle, err = os.OpenFile(stderrFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+			flags := os.O_CREATE | os.O_WRONLY
+			if stderrAppend {
+				flags |= os.O_APPEND
+			} else {
+				flags |= os.O_TRUNC
+			}
+
+			stderrFileHandle, err = os.OpenFile(stderrFile, flags, 0644)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "Error opening stderr file:", err)
+				// restore stdout if it was redirected
+				if stdoutFile != "" {
+					os.Stdout = originalStdout
+					stdoutFileHandle.Close()
+				}
 				continue
 			}
 
