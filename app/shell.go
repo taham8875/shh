@@ -69,16 +69,28 @@ func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length i
 		prefix := strings.TrimSpace(lineStr)
 
 		// check if prefix matches any builtin
-		hasMatch := false
+		hasBuiltinMatch := false
 		for _, b := range c.builtins {
 			if strings.HasPrefix(b, prefix) {
-				hasMatch = true
+				hasBuiltinMatch = true
 				break
 			}
 		}
 
+		if hasBuiltinMatch {
+			return c.PrefixCompleter.Do(line, pos)
+		}
+
+		// no builtin match, search for executables in PATH
+		executable := findExecutableInPath(prefix)
+		if executable != "" {
+			executable += " "
+			completion := []rune(executable)
+			return [][]rune{[]rune(executable[len(prefix):])}, len(completion)
+		}
+
 		// if no match and we have a prefix ring bell
-		if !hasMatch && prefix != "" {
+		if !hasBuiltinMatch && prefix != "" {
 			fmt.Print("\x07")
 			return nil, 0
 		}
@@ -86,6 +98,53 @@ func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length i
 
 	// otherwise use the default prefix completer
 	return c.PrefixCompleter.Do(line, pos)
+}
+
+func findExecutableInPath(prefix string) string {
+	pathEnv := os.Getenv("PATH")
+	pathDirs := strings.SplitSeq(pathEnv, string(os.PathListSeparator))
+
+	for dir := range pathDirs {
+		if dir == "" {
+			continue
+		}
+
+		// check if directory exists
+		dirInfo, err := os.Stat(dir)
+		if err != nil || !dirInfo.IsDir() {
+			continue
+		}
+
+		// read directory contents
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+
+		// look for executables matching the prefix
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+
+			name := entry.Name()
+			if !strings.HasPrefix(name, prefix) {
+				continue
+			}
+
+			// check if it's executable
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+
+			if info.Mode().Perm()&0111 != 0 {
+				return name
+			}
+		}
+	}
+
+	return ""
 }
 
 func parseRedirections(tokens []string) ([]string, string, bool, string, bool, error) {
