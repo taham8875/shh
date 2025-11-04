@@ -136,6 +136,56 @@ func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length i
 		}
 
 		// multiple matches
+		// Find the longest common prefix of all matches
+		longestPrefix := findLongestCommonPrefix(matches)
+
+		// Check if longest common prefix is exactly one of the matches
+		exactMatch := false
+		for _, match := range matches {
+			if match == longestPrefix {
+				exactMatch = true
+				break
+			}
+		}
+
+		if exactMatch && longestPrefix != prefix {
+			// Longest common prefix is an exact match and different from current prefix
+			// Check if there are other matches that are longer than this exact match
+			hasLongerMatches := false
+			for _, match := range matches {
+				if len(match) > len(longestPrefix) && strings.HasPrefix(match, longestPrefix) {
+					hasLongerMatches = true
+					break
+				}
+			}
+
+			c.lastPrefix = ""
+			c.bellRung = false
+			c.lastMatches = nil
+			c.matchesShown = false
+
+			if hasLongerMatches {
+				// There are longer matches, complete without space so user can continue typing
+				suffix := longestPrefix[len(prefix):]
+				return [][]rune{[]rune(suffix)}, 0
+			} else {
+				// This is the only/final match, complete with space
+				full := longestPrefix + " "
+				suffix := full[len(prefix):]
+				return [][]rune{[]rune(suffix)}, 0
+			}
+		} else if longestPrefix != prefix {
+			// Longest common prefix is longer than current prefix but not an exact match
+			// Complete to the longest common prefix (no space, so user can continue typing)
+			c.lastPrefix = ""
+			c.bellRung = false
+			c.lastMatches = nil
+			c.matchesShown = false
+			suffix := longestPrefix[len(prefix):]
+			return [][]rune{[]rune(suffix)}, 0
+		}
+
+		// Longest common prefix equals current prefix - show all matches on second TAB
 		// check if this is the same prefix as last time
 		if c.lastPrefix == prefix && c.bellRung {
 			// this is the second tab press, show all matches
@@ -244,6 +294,36 @@ func findAllExecutablesInPath(prefix string) []string {
 
 	sort.Strings(matches)
 	return matches
+}
+
+// findLongestCommonPrefix finds the longest common prefix among all strings
+func findLongestCommonPrefix(strs []string) string {
+	if len(strs) == 0 {
+		return ""
+	}
+	if len(strs) == 1 {
+		return strs[0]
+	}
+
+	// Find the minimum length
+	minLen := len(strs[0])
+	for _, s := range strs[1:] {
+		if len(s) < minLen {
+			minLen = len(s)
+		}
+	}
+
+	// Compare character by character
+	for i := 0; i < minLen; i++ {
+		char := strs[0][i]
+		for j := 1; j < len(strs); j++ {
+			if strs[j][i] != char {
+				return strs[0][:i]
+			}
+		}
+	}
+
+	return strs[0][:minLen]
 }
 
 func parseRedirections(tokens []string) ([]string, string, bool, string, bool, error) {
