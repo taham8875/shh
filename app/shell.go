@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,17 +8,44 @@ import (
 	"strings"
 
 	"shh/app/builtin"
+
+	"github.com/chzyer/readline"
 )
 
 type Shell struct {
-	reader *bufio.Reader
+	rl *readline.Instance
 }
 
 func NewShell() *Shell {
 	builtin.Init()
-	return &Shell{
-		reader: bufio.NewReader(os.Stdin),
+
+	// Create a readline instance with custom completer
+	rl, err := readline.NewEx(&readline.Config{
+		Prompt:          "$ ",
+		AutoComplete:    getCompleter(),
+		InterruptPrompt: "^C",
+		EOFPrompt:       "exit",
+	})
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error initializing readline:", err)
+		os.Exit(1)
 	}
+
+	return &Shell{
+		rl: rl,
+	}
+}
+
+func getCompleter() *readline.PrefixCompleter {
+	builtins := []string{"echo", "exit", "type", "pwd", "cd"}
+
+	var items []readline.PrefixCompleterInterface
+	for _, b := range builtins {
+		items = append(items, readline.PcItem(b))
+	}
+
+	return readline.NewPrefixCompleter(items...)
 }
 
 func parseRedirections(tokens []string) ([]string, string, bool, string, bool, error) {
@@ -151,9 +177,9 @@ func tokenize(input string) []string {
 
 func (s *Shell) FindExecutable(name string) (string, error) {
 	pathEnv := os.Getenv("PATH")
-	pathDirs := strings.Split(pathEnv, string(os.PathListSeparator))
+	pathDirs := strings.SplitSeq(pathEnv, string(os.PathListSeparator))
 
-	for _, dir := range pathDirs {
+	for dir := range pathDirs {
 		if dir == "" {
 			continue
 		}
@@ -183,9 +209,8 @@ func (s *Shell) FindExecutable(name string) (string, error) {
 func (s *Shell) Run() {
 	for {
 		fmt.Fprint(os.Stdout, "$ ")
-		input, err := s.reader.ReadString('\n')
+		input, err := s.rl.Readline()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error reading input:", err)
 			return
 		}
 
