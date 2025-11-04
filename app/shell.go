@@ -37,7 +37,7 @@ func NewShell() *Shell {
 	}
 }
 
-func getCompleter() *readline.PrefixCompleter {
+func getCompleter() readline.AutoCompleter {
 	builtins := []string{"echo", "exit", "type", "pwd", "cd"}
 
 	var items []readline.PrefixCompleterInterface
@@ -45,7 +45,47 @@ func getCompleter() *readline.PrefixCompleter {
 		items = append(items, readline.PcItem(b))
 	}
 
-	return readline.NewPrefixCompleter(items...)
+	pc := readline.NewPrefixCompleter(items...)
+
+	// wrap it to add bell on no match
+	return &completerWithBell{
+		PrefixCompleter: pc,
+		builtins:        builtins,
+	}
+}
+
+type completerWithBell struct {
+	*readline.PrefixCompleter
+	builtins []string
+}
+
+func (c *completerWithBell) Do(line []rune, pos int) (newLine [][]rune, length int) {
+	lineStr := string(line[:pos])
+
+	// only check for builtin completion if completing the first word
+	// check if there a space before the cursor position
+	spaceIndex := strings.Index(lineStr, " ")
+	if spaceIndex == -1 {
+		prefix := strings.TrimSpace(lineStr)
+
+		// check if prefix matches any builtin
+		hasMatch := false
+		for _, b := range c.builtins {
+			if strings.HasPrefix(b, prefix) {
+				hasMatch = true
+				break
+			}
+		}
+
+		// if no match and we have a prefix ring bell
+		if !hasMatch && prefix != "" {
+			fmt.Print("\x07")
+			return nil, 0
+		}
+	}
+
+	// otherwise use the default prefix completer
+	return c.PrefixCompleter.Do(line, pos)
 }
 
 func parseRedirections(tokens []string) ([]string, string, bool, string, bool, error) {
