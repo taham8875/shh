@@ -8,6 +8,7 @@ import (
 )
 
 var historyList []string
+var lastAppendedCount = make(map[string]int)
 
 func AddToHistory(command string) {
 	historyList = append(historyList, command)
@@ -77,6 +78,45 @@ func (h *History) Execute(args []string) error {
 		err = writer.Flush()
 		if err != nil {
 			return fmt.Errorf("history: error flushing to file: %v", err)
+		}
+
+		return nil
+	}
+
+	// Handle -a flag: append history to file
+	if len(args) > 0 && args[0] == "-a" {
+		if len(args) < 2 {
+			return fmt.Errorf("history: missing filename for -a option")
+		}
+
+		filename := args[1]
+
+		file, err := os.OpenFile(filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			return fmt.Errorf("history: unable to open file: %v", err)
+		}
+
+		defer file.Close()
+
+		history := GetHistory()
+		lastPos := lastAppendedCount[filename]
+
+		// only append commands that haven't been appended yet
+		if lastPos < len(history) {
+			writer := bufio.NewWriter(file)
+			for i := lastPos; i < len(history); i++ {
+				_, err := writer.WriteString(history[i] + "\n")
+				if err != nil {
+					return fmt.Errorf("history: error writing to file: %v", err)
+				}
+			}
+
+			err = writer.Flush()
+			if err != nil {
+				return fmt.Errorf("history: error flushing to file: %v", err)
+			}
+
+			lastAppendedCount[filename] = len(history)
 		}
 
 		return nil
