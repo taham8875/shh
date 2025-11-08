@@ -549,6 +549,66 @@ func (s *Shell) executePipeline(commands [][]string) error {
 		cmdName := parts[0]
 		args := parts[1:]
 
+		// check for built-in commands in pipeline
+		if b, ok := builtin.Get(cmdName); ok {
+			originalStdin := os.Stdin
+			originalStdout := os.Stdout
+			originalStderr := os.Stderr
+
+			// set up stdin
+			if i == 0 {
+				os.Stdin = originalStdin
+			} else {
+				os.Stdin = pipeReads[i-1]
+			}
+
+			// setup stdout
+			if i == n-1 {
+				// this is the last command, it writes to os.Stdout or redirection
+				if stdoutFile != "" {
+					flags := os.O_CREATE | os.O_WRONLY
+					if stdoutAppend {
+						flags |= os.O_APPEND
+					} else {
+						flags |= os.O_TRUNC
+					}
+					stdoutFileHandle, err := os.OpenFile(stdoutFile, flags, 0644)
+					if err != nil {
+						return fmt.Errorf("error opening output file: %v", err)
+					}
+					os.Stdout = stdoutFileHandle
+				} else {
+					os.Stdout = originalStdout
+				}
+			} else {
+				// use the write end of the current pipe
+				os.Stdout = pipeWrites[i]
+			}
+
+			// execute built-in
+			if err := b.Execute(args); err != nil {
+				// restore original fds before returning
+				os.Stdin = originalStdin
+				os.Stdout = originalStdout
+				os.Stderr = originalStderr
+				return err
+			}
+
+			// restore original fds
+			os.Stdin = originalStdin
+			os.Stdout = originalStdout
+			os.Stderr = originalStderr
+
+			// close pipes after built-in execution
+			if i < n-1 {
+				pipeWrites[i].Close()
+			}
+			if i > 0 {
+				pipeReads[i-1].Close()
+			}
+			continue
+		}
+
 		execPath, err := s.FindExecutable(cmdName)
 		if err != nil {
 			return err
