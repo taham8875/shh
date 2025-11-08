@@ -1,7 +1,9 @@
 package builtin
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"strconv"
 )
 
@@ -22,6 +24,35 @@ func (h *History) Name() string {
 }
 
 func (h *History) Execute(args []string) error {
+	// Handle -r flag: read history from file
+	if len(args) > 0 && args[0] == "-r" {
+		if len(args) < 2 {
+			return fmt.Errorf("history: missing filename for -r option")
+		}
+
+		filename := args[1]
+		file, err := os.Open(filename)
+		if err != nil {
+			return fmt.Errorf("history: unable to open file: %v", err)
+		}
+
+		defer file.Close()
+
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line != "" {
+				AddToHistory(line)
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("history: error reading file: %v", err)
+		}
+
+		return nil
+	}
+
 	history := GetHistory()
 	start := 0
 	if len(args) > 0 {
