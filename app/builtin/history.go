@@ -53,6 +53,35 @@ func (h *History) Execute(args []string) error {
 		return nil
 	}
 
+	// Handle -w flag: write history to file
+	if len(args) > 0 && args[0] == "-w" {
+		if len(args) < 2 {
+			return fmt.Errorf("history: missing filename for -w option")
+		}
+
+		filename := args[1]
+		file, err := os.Create(filename)
+		if err != nil {
+			return fmt.Errorf("history: unable to create file: %v", err)
+		}
+		defer file.Close()
+
+		writer := bufio.NewWriter(file)
+		for _, cmd := range GetHistory() {
+			_, err := writer.WriteString(cmd + "\n")
+			if err != nil {
+				return fmt.Errorf("history: error writing to file: %v", err)
+			}
+		}
+
+		err = writer.Flush()
+		if err != nil {
+			return fmt.Errorf("history: error flushing to file: %v", err)
+		}
+
+		return nil
+	}
+
 	history := GetHistory()
 	start := 0
 	if len(args) > 0 {
