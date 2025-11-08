@@ -47,7 +47,7 @@ func NewShell() *Shell {
 }
 
 func getCompleter() readline.AutoCompleter {
-	builtins := []string{"echo", "exit", "type", "pwd", "cd"}
+	builtins := []string{"echo", "exit", "type", "pwd", "cd", "history"}
 
 	var items []readline.PrefixCompleterInterface
 	for _, b := range builtins {
