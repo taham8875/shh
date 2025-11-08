@@ -435,7 +435,14 @@ func tokenize(input string) []string {
 			}
 		} else {
 			inAnyQuote := inSingleQuote || inDoubleQuote
-			if char == ' ' && !inAnyQuote {
+			if char == '|' && !inAnyQuote {
+				// pipe operator, split here
+				if currentToken.Len() > 0 {
+					tokens = append(tokens, currentToken.String())
+					currentToken.Reset()
+				}
+				tokens = append(tokens, "|")
+			} else if char == ' ' && !inAnyQuote {
 				if currentToken.Len() > 0 {
 					tokens = append(tokens, currentToken.String())
 					currentToken.Reset()
@@ -484,6 +491,138 @@ func (s *Shell) FindExecutable(name string) (string, error) {
 	return "", fmt.Errorf("%s: command not found", name)
 }
 
+// splits tokens by | and return list of commands
+func parsePipeline(parts []string) ([][]string, error) {
+	var commands [][]string
+	var currentCmd []string
+
+	for _, part := range parts {
+		if part == "|" {
+			if len(currentCmd) == 0 {
+				return nil, fmt.Errorf("syntax error near unexpected token `|`")
+			}
+			commands = append(commands, currentCmd)
+			currentCmd = []string{}
+		} else {
+			currentCmd = append(currentCmd, part)
+		}
+	}
+
+	if len(currentCmd) == 0 {
+		return nil, fmt.Errorf("syntax error near unexpected token `|`")
+	}
+	commands = append(commands, currentCmd)
+
+	return commands, nil
+}
+
+func (s *Shell) executePipeline(commands [][]string) error {
+	n := len(commands)
+	if n < 2 {
+		return fmt.Errorf("pipeline requires at least two commands")
+	}
+
+	// create pipes between commands - need both read and write ends
+	pipeReads := make([]*os.File, n-1)
+	pipeWrites := make([]*os.File, n-1)
+	for i := 0; i < n-1; i++ {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return fmt.Errorf("error creating pipe: %v", err)
+		}
+		pipeReads[i] = r
+		pipeWrites[i] = w
+	}
+
+	// execute each command
+	var processes []*exec.Cmd
+	for i, cmdParts := range commands {
+		parts, stdoutFile, stdoutAppend, _, _, err := parseRedirections(cmdParts)
+		if err != nil {
+			return err
+		}
+
+		if len(parts) == 0 {
+			return fmt.Errorf("empty command in pipeline")
+		}
+
+		cmdName := parts[0]
+		args := parts[1:]
+
+		execPath, err := s.FindExecutable(cmdName)
+		if err != nil {
+			return err
+		}
+
+		execCmd := exec.Command(execPath, args...)
+		execCmd.Args = append([]string{cmdName}, args...)
+
+		// set up stdin
+		if i == 0 {
+			execCmd.Stdin = os.Stdin
+		} else {
+			// use the read end of the previous pipe
+			execCmd.Stdin = pipeReads[i-1]
+		}
+
+		// setup stdout
+		if i == n-1 {
+			// this is the last command, it writes to os.Stdout or redirection
+			if stdoutFile != "" {
+				flags := os.O_CREATE | os.O_WRONLY
+				if stdoutAppend {
+					flags |= os.O_APPEND
+				} else {
+					flags |= os.O_TRUNC
+				}
+				stdoutFileHandle, err := os.OpenFile(stdoutFile, flags, 0644)
+				if err != nil {
+					return fmt.Errorf("error opening output file: %v", err)
+				}
+				execCmd.Stdout = stdoutFileHandle
+			} else {
+				execCmd.Stdout = os.Stdout
+			}
+		} else {
+			// use the write end of the current pipe
+			execCmd.Stdout = pipeWrites[i]
+		}
+
+		// setup stderr, all commands write to os.Stderr
+		execCmd.Stderr = os.Stderr
+
+		err = execCmd.Start()
+		if err != nil {
+			return fmt.Errorf("error starting command %s: %v", cmdName, err)
+		}
+
+		processes = append(processes, execCmd)
+
+		// Close the write end of the pipe in the parent after the child has started
+		// This is important: when the writing process finishes, the pipe will
+		// be closed and the reading process will get EOF
+		if i < n-1 {
+			pipeWrites[i].Close()
+		}
+		// Close the read end of the previous pipe in the parent after the child has started
+		// The child has its own copy, so we can close the parent's copy
+		if i > 0 {
+			pipeReads[i-1].Close()
+		}
+	}
+
+	// wait for all processes to finish
+	for _, proc := range processes {
+		err := proc.Wait()
+		if err != nil {
+			// don't return immediately - wait for all processes
+			// the exit status will be from the last command
+		}
+	}
+
+	return nil
+}
+
 func (s *Shell) Run() {
 	for {
 		// Readline handles the prompt automatically based on config
@@ -500,6 +639,29 @@ func (s *Shell) Run() {
 		parts := tokenize(input)
 
 		if len(parts) == 0 {
+			continue
+		}
+
+		// check if this is a pipeline command
+		hasPipe := false
+		for _, part := range parts {
+			if part == "|" {
+				hasPipe = true
+				break
+			}
+		}
+
+		if hasPipe {
+			commands, err := parsePipeline(parts)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+
+			err = s.executePipeline(commands)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
 			continue
 		}
 
