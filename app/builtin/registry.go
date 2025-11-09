@@ -23,4 +23,5 @@ func Init() {
 	Register(&Pwd{})
 	Register(&Cd{})
 	Register(&History{})
+	LoadHistoryFromFile()
 }

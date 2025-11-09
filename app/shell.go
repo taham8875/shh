@@ -684,6 +684,7 @@ func (s *Shell) executePipeline(commands [][]string) error {
 }
 
 func (s *Shell) Run() {
+	defer builtin.SaveHistoryToFile()
 	for {
 		// Readline handles the prompt automatically based on config
 		input, err := s.rl.Readline()

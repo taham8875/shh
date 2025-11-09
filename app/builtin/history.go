@@ -14,6 +14,66 @@ func AddToHistory(command string) {
 	historyList = append(historyList, command)
 }
 
+// reads history from the file specified by HISTFILE environment variable
+func LoadHistoryFromFile() {
+	histFile := os.Getenv("HISTFILE")
+	if histFile == "" {
+		return // no HISTFILE set, do nothing
+	}
+
+	file, err := os.Open(histFile)
+	if err != nil {
+		// it is okay if the file does not exist on startup, just means no history yet
+		if os.IsNotExist(err) {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "shh: error opening history file %s: %v\n", histFile, err)
+		return
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line != "" {
+			AddToHistory(line)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "shh: error reading history file %s: %v\n", histFile, err)
+	}
+}
+
+// saves the current history to the file specified by HISTFILE environment variable
+func SaveHistoryToFile() {
+	histFile := os.Getenv("HISTFILE")
+	if histFile == "" {
+		return // no HISTFILE set, do nothing
+	}
+
+	file, err := os.Create(histFile) // overwrite the file
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "shh: error creating history file %s: %v\n", histFile, err)
+		return
+	}
+	defer file.Close()
+
+	writer := bufio.NewWriter(file)
+	for _, cmd := range GetHistory() {
+		_, err := writer.WriteString(cmd + "\n")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "shh: error writing to history file %s: %v\n", histFile, err)
+			return
+		}
+	}
+
+	err = writer.Flush()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "shh: error flushing history to file %s: %v\n", histFile, err)
+	}
+}
+
 func GetHistory() []string {
 	return historyList
 }
