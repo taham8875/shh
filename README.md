@@ -1,34 +1,49 @@
-[![progress-banner](https://backend.codecrafters.io/progress/shell/4ff6a916-8b7e-4ef4-9c27-4007e7272b2c)](https://app.codecrafters.io/users/codecrafters-bot?r=2qF)
+# shh
 
-This is a starting point for Go solutions to the
-["Build Your Own Shell" Challenge](https://app.codecrafters.io/courses/shell/overview).
+A minimal shell implementation in Go built for learning purposes.
 
-In this challenge, you'll build your own POSIX compliant shell that's capable of
-interpreting shell commands, running external programs and builtin commands like
-cd, pwd, echo and more. Along the way, you'll learn about shell command parsing,
-REPLs, builtin commands, and more.
+## Overview
 
-**Note**: If you're viewing this repo on GitHub, head over to
-[codecrafters.io](https://codecrafters.io) to try the challenge.
+`shh` is an interactive shell that provides a command-line interface with support for builtin commands, external program execution, pipelines, and I/O redirection. It was built as a learning project to understand shell internals.
 
-# Passing the first stage
+## Features
 
-The entry point for your `shell` implementation is in `app/main.go`. Study and
-uncomment the relevant code, and push your changes to pass the first stage:
+- **Builtin commands**: `echo`, `exit`, `type`, `pwd`, `cd`, `history`
+- **External command execution**: Runs executables from `PATH`
+- **Pipelines**: Chain commands with `|` operator
+- **I/O redirection**: Supports `>`, `>>`, `2>`, `2>>` for stdout and stderr
+- **Tab completion**: Auto-completion for builtins and executables
+- **Command history**: Persistent command history across sessions
+- **Quoting and escaping**: Handles single quotes, double quotes, and backslash escaping
 
-```sh
-git commit -am "pass 1st stage" # any msg
-git push origin master
+## Setup
+
+### Prerequisites
+
+- Go 1.24.0 or later
+
+### Build and Run
+
+```bash
+go build -o shh ./app
+./shh
 ```
 
-Time to move on to the next stage!
+Or run directly:
 
-# Stage 2 & beyond
+```bash
+go run ./app
+```
 
-Note: This section is for stages 2 and beyond.
+## Usage
 
-1. Ensure you have `go (1.24)` installed locally
-1. Run `./your_program.sh` to run your program, which is implemented in
-   `app/main.go`.
-1. Commit your changes and run `git push origin master` to submit your solution
-   to CodeCrafters. Test output will be streamed to your terminal.
+Once running, you'll see a `$` prompt. You can:
+
+- Execute builtin commands: `echo hello`, `pwd`, `cd /path`, `type command`
+- Run external programs: `ls`, `cat file.txt`, etc.
+- Chain commands: `ls | grep go | wc -l`
+- Redirect output: `echo hello > file.txt`, `ls 2>> errors.log`
+- Use tab completion for commands
+- View history with `history`
+
+Exit the shell with `exit` or `Ctrl+D`.
