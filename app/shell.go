@@ -699,6 +699,8 @@ func (s *Shell) Run() {
 
 		builtin.AddToHistory(input)
 
+		builtin.SaveHistoryToFile()
+
 		parts := tokenize(input)
 
 		if len(parts) == 0 {
